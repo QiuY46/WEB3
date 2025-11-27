@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI 梯度下降 3D 可视化演示</title>
+    <script src="https://cdn.plot.ly/plotly-2.24.1.min.js"></script>
+    <style>
+        body { font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; margin: 0; padding: 0; background-color: #f4f4f9; display: flex; flex-direction: column; align-items: center; height: 100vh; overflow: hidden; }
+        header { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; width: 100%; padding: 15px 0; text-align: center; box-shadow: 0 2px 5px rgba(0,0,0,0.1); z-index: 10; }
+        h1 { margin: 0; font-size: 1.5rem; letter-spacing: 1px; }
+        p { margin: 5px 0 0; opacity: 0.9; font-size: 0.9rem; }
+        
+        #controls { background: white; padding: 15px 25px; border-radius: 8px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); display: flex; gap: 20px; align-items: center; margin-top: 10px; z-index: 10; }
+        .control-group { display: flex; flex-direction: column; align-items: center; }
+        label { font-weight: bold; font-size: 0.9rem; color: #333; margin-bottom: 5px; }
+        
+        button { background-color: #4CAF50; color: white; border: none; padding: 10px 20px; text-align: center; text-decoration: none; display: inline-block; font-size: 14px; margin: 4px 2px; cursor: pointer; border-radius: 4px; transition: background 0.3s; }
+        button:hover { background-color: #45a049; }
+        button.reset { background-color: #f44336; }
+        button.reset:hover { background-color: #d32f2f; }
+
+        input[type=range] { width: 200px; }
+        #lr-display { font-family: monospace; color: #667eea; font-weight: bold; }
+
+        #plot-container { flex-grow: 1; width: 100%; min-height: 0; position: relative; }
+        
+        /* 说明文字浮层 */
+        .info-overlay { position: absolute; bottom: 20px; left: 20px; background: rgba(255,255,255,0.9); padding: 15px; border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); max-width: 300px; font-size: 0.85rem; line-height: 1.5; pointer-events: none; }
+        .info-overlay strong { color: #764ba2; }
+    </style>
+</head>
+<body>
+
+<header>
+    <h1>梯度下降可视化 (Gradient Descent)</h1>
+    <p>调节学习率，观察优化路径的物理形态</p>
+</header>
+
+<div id="controls">
+    <div class="control-group">
+        <label for="lr-slider">学习率 (Learning Rate): <span id="lr-display">0.05</span></label>
+        <input type="range" id="lr-slider" min="0.001" max="0.25" step="0.001" value="0.05">
+    </div>
+    <div>
+        <button onclick="startAnimation()">开始/继续</button>
+        <button class="reset" onclick="resetSimulation()">重置位置</button>
+    </div>
+</div>
+
+<div id="plot-container"></div>
+
+<div class="info-overlay">
+    <strong>观察指南：</strong><br>
+    • <b>低学习率 (< 0.02)</b>: 下降非常慢，像蜗牛一样。<br>
+    • <b>中等学习率 (~ 0.1)</b>: 快速且平稳地到达中心谷底。<br>
+    • <b>高学习率 (> 0.18)</b>: 开始在山谷两壁之间“震荡”。<br>
+    • <b>极高学习率 (> 0.22)</b>: 可能直接飞出视野（发散）。
+</div>
+
+<script>
+    // 1. 定义损失函数: f(x, y) = x^2 + 5y^2 (为了展示震荡，y轴方向更陡峭)
+    // 梯度: dx = 2x, dy = 10y
+    
+    let x = -4; // 初始 x
+    let y = 3;  // 初始 y
+    let historyX = [x];
+    let historyY = [y];
+    let historyZ = [calculateZ(x, y)];
+    
+    let learningRate = 0.05;
+    let isRunning = false;
+    let animationId = null;
+
+    // 计算 Z 值
+    function calculateZ(x, y) {
+        return x * x + 5 * y * y;
+    }
+
+    // 生成地形网格数据
+    const size = 5;
+    const step = 0.2;
+    const xRange = [];
+    const yRange = [];
+    const zData = [];
+
+    for (let i = -size; i <= size; i += step) {
+        xRange.push(i);
+        yRange.push(i);
+    }
+
+    for (let j = 0; j < yRange.length; j++) {
+        let row = [];
+        for (let i = 0; i < xRange.length; i++) {
+            row.push(calculateZ(xRange[i], yRange[j]));
+        }
+        zData.push(row);
+    }
+
+    // 初始化 Plotly 图表
+    const surfaceTrace = {
+        z: zData,
+        x: xRange,
+        y: yRange,
+        type: 'surface',
+        opacity: 0.7,
+        colorscale: 'Viridis',
+        showscale: false,
+        contours: {
+            z: { show: true, usecolormap: true, highlightcolor: "#42f462", project: { z: true } }
+        }
+    };
+
+    const pointTrace = {
+        x: historyX,
+        y: historyY,
+        z: historyZ,
+        mode: 'markers+lines',
+        type: 'scatter3d',
+        marker: { size: 6, color: 'red', symbol: 'circle' },
+        line: { color: 'yellow', width: 4 }
+    };
+
+    const layout = {
+        scene: {
+            xaxis: { title: '参数 w1' },
+            yaxis: { title: '参数 w2' },
+            zaxis: { title: 'Loss' },
+            camera: {
+                eye: { x: 1.5, y: 1.5, z: 1.2 }
+            }
+        },
+        margin: { l: 0, r: 0, b: 0, t: 0 },
+        paper_bgcolor: 'rgba(0,0,0,0)',
+        plot_bgcolor: 'rgba(0,0,0,0)'
+    };
+
+    Plotly.newPlot('plot-container', [surfaceTrace, pointTrace], layout, {responsive: true});
+
+    // 交互逻辑
+    const lrSlider = document.getElementById('lr-slider');
+    const lrDisplay = document.getElementById('lr-display');
+
+    lrSlider.addEventListener('input', (e) => {
+        learningRate = parseFloat(e.target.value);
+        lrDisplay.textContent = learningRate.toFixed(3);
+    });
+
+    function stepGradient() {
+        // 计算梯度
+        const gradX = 2 * x;
+        const gradY = 10 * y; // y方向梯度更大，更容易震荡
+
+        // 更新位置
+        x = x - learningRate * gradX;
+        y = y - learningRate * gradY;
+        const z = calculateZ(x, y);
+
+        // 记录历史轨迹 (限制长度以保持性能)
+        if (historyX.length > 500) {
+            historyX.shift(); historyY.shift(); historyZ.shift();
+        }
+        historyX.push(x);
+        historyY.push(y);
+        historyZ.push(z);
+
+        // 更新图表
+        Plotly.animate('plot-container', {
+            data: [{x: historyX, y: historyY, z: historyZ}],
+            traces: [1], // 只更新第二个 trace (点和线)
+            layout: {}
+        }, {
+            transition: { duration: 0 },
+            frame: { duration: 30, redraw: false }
+        });
+
+        if (isRunning) {
+            animationId = requestAnimationFrame(stepGradient);
+        }
+    }
+
+    function startAnimation() {
+        if (!isRunning) {
+            isRunning = true;
+            stepGradient();
+        }
+    }
+
+    function resetSimulation() {
+        isRunning = false;
+        cancelAnimationFrame(animationId);
+        
+        x = -4;
+        y = 3;
+        historyX = [x];
+        historyY = [y];
+        historyZ = [calculateZ(x, y)];
+
+        Plotly.react('plot-container', [surfaceTrace, {
+            x: historyX,
+            y: historyY,
+            z: historyZ,
+            mode: 'markers+lines',
+            type: 'scatter3d',
+            marker: { size: 6, color: 'red' },
+            line: { color: 'yellow', width: 4 }
+        }], layout);
+    }
+</script>
+
+</body>
+</html>
